@@ -1,0 +1,46 @@
+name: uptime
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write # keep the schedule alive (GitHub pauses it after 60 days without commits)
+
+concurrency:
+  group: uptime
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Last state
+        uses: actions/cache/restore@v4
+        with:
+          path: .uptime
+          key: uptime-${{ github.run_id }}
+          restore-keys: uptime-
+      - name: Check Orbit
+        env:
+          ORBIT_URL: https://orbit.melsho.com
+          FLEET_HEALTH_TOKEN: ${{ secrets.FLEET_HEALTH_TOKEN }}
+          NTFY_URL: ${{ secrets.NTFY_URL }}
+        run: node check.mjs
+      - name: Save state
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .uptime
+          key: uptime-${{ github.run_id }}
+      - name: Keep the schedule alive
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/uptime.yml/enable" >/dev/null || true
