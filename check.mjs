@@ -2,7 +2,12 @@
 // can tell when the whole server is down, which nothing inside it can.
 //
 //   ORBIT_URL=https://orbit.melsho.com FLEET_HEALTH_TOKEN=… NTFY_URL=https://ntfy.sh/<topic> \
-//   [UPTIME_STATE_FILE=.uptime/state.json] node scripts/uptime/check.mjs
+//   [UPTIME_STATE_FILE=.uptime/state.json] [UPTIME_LOOP_MINUTES=340 UPTIME_EVERY_SECONDS=300] node scripts/uptime/check.mjs
+//
+// GitHub starts scheduled runs when it can: a */5 schedule ran every 3 to 6 hours in practice. So one
+// run checks every UPTIME_EVERY_SECONDS for UPTIME_LOOP_MINUTES (Actions minutes are free in a public
+// repo, a job may last six hours) and the workflow then starts the next run itself; the schedule is
+// only the fallback that restarts the chain if it ever breaks. Without UPTIME_LOOP_MINUTES: one check.
 //
 // Each run reads /api/ready (is the app up?) and /api/health/fleet (is every store's worker alive,
 // are backups recent?). It pages only on CHANGES, so a known problem does not ring every 5 minutes:
@@ -96,8 +101,28 @@ async function main() {
   writeFileSync(stateFile, JSON.stringify(state.status === 'ok' ? { signature: null } : { signature: signature(state), since: previous?.since ?? new Date().toISOString() }));
 }
 
+/** The checks of one run: `minutes` of them, one every `everySeconds` (one check when minutes is 0). */
+export function loopPlan(env = process.env) {
+  const minutes = Math.max(0, Math.min(350, Number(env.UPTIME_LOOP_MINUTES) || 0));
+  const everySeconds = Math.max(60, Number(env.UPTIME_EVERY_SECONDS) || 300);
+  return { untilMs: minutes * 60_000, everyMs: everySeconds * 1000 };
+}
+
+async function run() {
+  const { untilMs, everyMs } = loopPlan();
+  const end = Date.now() + untilMs;
+  for (;;) {
+    const started = Date.now();
+    // One failed check (a network blip on the runner) never ends the loop: the next one runs.
+    await main().catch((error) => console.error(error instanceof Error ? error.message : error));
+    const next = started + everyMs;
+    if (next >= end) break;
+    await new Promise((resolve) => setTimeout(resolve, Math.max(0, next - Date.now())));
+  }
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
-  main().catch((error) => {
+  run().catch((error) => {
     console.error(error);
     process.exit(1);
   });

@@ -1,8 +1,13 @@
+# Template for the external monitor's repo (public, so its Actions minutes are free): copy it there as
+# .github/workflows/uptime.yml, next to check.mjs. Secrets in that repo: FLEET_HEALTH_TOKEN, NTFY_URL.
+# GitHub starts scheduled runs hours late, so each run checks every 5 minutes for ~5h40m and then
+# starts the next one itself (check.mjs › UPTIME_LOOP_MINUTES); the hourly schedule only restarts the
+# chain if it ever breaks (the concurrency group keeps a single run going, the rest wait or drop).
 name: uptime
 
 on:
   schedule:
-    - cron: '*/5 * * * *'
+    - cron: '17 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -15,7 +20,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -32,6 +37,8 @@ jobs:
           ORBIT_URL: https://orbit.melsho.com
           FLEET_HEALTH_TOKEN: ${{ secrets.FLEET_HEALTH_TOKEN }}
           NTFY_URL: ${{ secrets.NTFY_URL }}
+          UPTIME_LOOP_MINUTES: '340'
+          UPTIME_EVERY_SECONDS: '300'
         run: node check.mjs
       - name: Save state
         if: always()
@@ -44,3 +51,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/uptime.yml/enable" >/dev/null || true
+      - name: Start the next run
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run uptime.yml --repo "${{ github.repository }}" || true
